@@ -84,9 +84,17 @@
     zoom = 1;
     paintView();
   };
-  document.querySelector("#theme").onclick = event => {
-    const dark = document.body.classList.toggle("dark");
-    event.currentTarget.textContent = dark ? "Use light paper" : "Use dark paper";
+  const themeButton = document.querySelector("#theme");
+  function paintTheme() {
+    const dark = session.theme === "dark";
+    document.body.classList.toggle("dark", dark);
+    themeButton.textContent = dark ? "Use light paper" : "Use dark paper";
+  }
+  themeButton.onclick = () => {
+    if (!session) return;
+    session.theme = session.theme === "dark" ? "light" : "dark";
+    paintTheme();
+    changed();
   };
   menu.addEventListener("click", event => {
     if (event.target.tagName === "BUTTON") menu.open = false;
@@ -312,7 +320,7 @@
     try {
       const result = await fetch("/session", {
         method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({revision: session.revision, nodes: session.nodes})
+        body: JSON.stringify({revision: session.revision, nodes: session.nodes, theme: session.theme})
       });
       if (result.status === 409) throw new Error("Save conflict. Copy your edits before reloading.");
       if (!result.ok) throw new Error("Save failed. Try again.");
@@ -333,6 +341,7 @@
     const response = await fetch("/session");
     if (!response.ok) throw new Error();
     session = await response.json();
+    paintTheme();
     document.querySelector("#title").textContent = session.title;
     document.title = session.title + " · Radiant";
     hint.hidden = session.nodes.length > 0;

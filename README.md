@@ -4,7 +4,7 @@ Radiant is an open-source project for mapping ideas and code flows inside a codi
 
 ## Project status
 
-The local prototype supports titled sessions, a pannable and zoomable workspace, and movable thought trees. Save and reopen the same title to restore text, positions, and links. Saved theme preferences, skill installation, and agent summaries are planned.
+The local prototype supports titled sessions, a pannable and zoomable workspace, and movable thought trees. Saving a session preserves its text, positions, links, and paper theme. Skill installation and agent summaries are planned.
 
 ## Run a session
 
@@ -18,13 +18,15 @@ Open the printed URL inside Codex. On the Windows setup tested here, the server 
 
 Sessions are stored as UTF-8 JSON files in `~/.radiant/sessions`. The launcher prints the session file path. Use `--data-dir PATH` to choose another location.
 
+To start a separate session with an existing title, run `python radiant.py "Checkout flow" --new` and save it. When several saved sessions share a title, the launcher lists each one's last save time, thought count, text preview, and ID. Reopen your choice with `python radiant.py "Checkout flow" --id SESSION_ID`, replacing `SESSION_ID` with the listed ID.
+
 ## Workspace controls
 
 - Click empty paper to start a thought. Click existing text to edit it.
 - Drag empty paper or scroll to pan. Hold Ctrl or Command while scrolling to zoom around the pointer. **Actions** also offers zoom controls and **Reset view**.
 - Click a thought and choose **Actions → Add child thought**, or press Alt+Enter while editing it.
 - Click or hover over a thought to reveal **Move branch**. Drag that label onto another thought to attach the branch, or onto empty paper to make it a separate tree. All descendants move with it. Press Escape during a drag to cancel.
-- Choose **Actions → Use dark paper** to preview a different contrast pair for the current visit.
+- Choose **Actions → Use dark paper** or **Use light paper**, then **Save** to remember the choice for that session. Older sessions start with light paper.
 - Select **Save** or press Ctrl+S (Command+S on Mac) to save edits.
 
 ## Planned workflow

@@ -6,12 +6,28 @@ import json
 import math
 import os
 import tempfile
+from contextlib import contextmanager
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from uuid import uuid4
 
 
 PAGE = Path(__file__).with_name("workspace.html")
+
+
+@contextmanager
+def save_lock(path):
+    # Keep the sidecar in place. The OS releases its lock even if the process dies.
+    with path.with_suffix(".guard").open("a+b") as guard:
+        guard.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(guard.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(guard, fcntl.LOCK_EX)
+        yield
 
 
 class Workspace(BaseHTTPRequestHandler):
@@ -68,6 +84,9 @@ class Workspace(BaseHTTPRequestHandler):
                     node_id = parents[node_id]
                 verified.update(chain)
             revision = edit["revision"]
+            theme = edit.get("theme", self.server.session["theme"])
+            if theme not in ("light", "dark"):
+                raise ValueError()
         except (ValueError, TypeError, KeyError, OverflowError):
             self.send_error(400)
             return
@@ -78,23 +97,15 @@ class Workspace(BaseHTTPRequestHandler):
             # A second launcher can open the same title. Serialize its disk check and write.
             with tempfile.TemporaryDirectory(dir=path.parent) as work:
                 draft = Path(work) / "session.json"
-                updated = {**session, "nodes": nodes, "revision": str(uuid4())}
+                updated = {**session, "nodes": nodes, "theme": theme, "revision": str(uuid4())}
                 draft.write_text(json.dumps(updated, ensure_ascii=False, indent=2), encoding="utf-8")
-                lock = path.with_suffix(".lock")
-                try:
-                    lock.touch(exist_ok=False)
-                except FileExistsError:
-                    self.send_error(409, "Another save is in progress")
-                    return
-                try:
+                with save_lock(path):
                     current = read_session(path, session["title"])
                     if current["revision"] != revision:
                         self.server.session = current
                         self.send_error(409, "Session changed on disk")
                         return
                     os.replace(draft, path)
-                finally:
-                    lock.unlink()
             self.server.session = updated
             self.reply(json.dumps({"revision": updated["revision"]}).encode(), "application/json")
         except (OSError, ValueError):
@@ -103,20 +114,52 @@ class Workspace(BaseHTTPRequestHandler):
 
 def read_session(path, title):
     if path.exists():
-        return json.loads(path.read_text(encoding="utf-8"))
-    return {"id": path.stem, "title": title, "revision": None, "nodes": []}
+        session = json.loads(path.read_text(encoding="utf-8"))
+        session.setdefault("theme", "light")
+        return session
+    return {"id": path.stem, "title": title, "revision": None, "nodes": [], "theme": "light"}
+
+
+def select_session(directory, title, create_new, session_id):
+    key = hashlib.sha256(title.encode()).hexdigest()
+    original = directory / (key + ".json")
+    if create_new:
+        return directory / f"{key}-{uuid4().hex}.json"
+    matches = sorted(directory.glob(f"{key}-*.json"))
+    if original.exists():
+        matches.insert(0, original)
+    if session_id:
+        for path in matches:
+            if path.stem == session_id:
+                return path
+        raise ValueError("No saved session with that title and ID.")
+    if len(matches) < 2:
+        return matches[0] if matches else original
+    choices = [f"Choose a saved session named {title!r}. Run again with --id and the matching ID:"]
+    for path in matches:
+        session = read_session(path, title)
+        modified = datetime.fromtimestamp(path.stat().st_mtime).isoformat(timespec="minutes")
+        preview = next((node["text"] for node in session["nodes"] if node["text"].strip()), "")
+        choices.append(f"  {path.stem}  |  {modified}  |  {len(session['nodes'])} thoughts  |  {preview[:60]!r}")
+    raise ValueError("\n".join(choices))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("title", help="Title to create or reopen")
     parser.add_argument("--data-dir", type=Path, default=Path.home() / ".radiant" / "sessions")
+    choice = parser.add_mutually_exclusive_group()
+    choice.add_argument("--new", action="store_true", help="Create a separate session with this title")
+    choice.add_argument("--id", help="Reopen a specific saved session with this title")
     args = parser.parse_args()
     title = args.title.strip()
     if not title:
         parser.error("Enter a session title")
     args.data_dir.mkdir(parents=True, exist_ok=True)
-    path = args.data_dir / (hashlib.sha256(title.encode()).hexdigest() + ".json")
+    try:
+        path = select_session(args.data_dir, title, args.new, args.id)
+    except ValueError as error:
+        parser.error(str(error))
     with HTTPServer(("127.0.0.1", 0), Workspace) as server:
         server.address = f"127.0.0.1:{server.server_port}"
         server.path = path
