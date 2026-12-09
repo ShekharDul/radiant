@@ -31,6 +31,14 @@ To start a separate session with an existing title, run `python radiant.py "Chec
 
 ## Planned workflow
 
+### Session summaries
+
+The [session summary prompt](prompts/session-summary.xml) defines how the user's coding agent will summarize a saved session. When the user requests a summary, the skill will resolve the session by title or ID and ask the user to choose if the title matches several sessions. It will then supply the agent with the prompt and, separately, the selected session's saved thought text and parent-child links. The agent will return the summary in chat.
+
+The XML root carries an integer `version`. Increment it when the prompt wording changes. Keep the path stable so all agent integrations use the same prompt. To compare revisions, run `git log -p -- prompts/session-summary.xml`.
+
+### Workspace
+
 - Click anywhere on a freeform canvas and start typing. The workspace will have no icons or tabs and will offer high-contrast text and paper themes.
 - Grow a thought into a tree with as many branches and levels as you need. For example, start with a function name and add a branch for each code path you want to trace.
 - Drag a branch and its descendants onto another branch, or detach it to start a separate tree.
