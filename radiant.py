@@ -52,11 +52,21 @@ class Workspace(BaseHTTPRequestHandler):
             ids = set()
             for node in nodes:
                 if (not isinstance(node["id"], str) or not node["id"] or node["id"] in ids
-                        or not isinstance(node["text"], str) or node["parentId"] is not None
+                        or not isinstance(node["text"], str)
                         or not all(type(node[k]) in (int, float) and math.isfinite(node[k])
                                    for k in ("x", "y"))):
                     raise ValueError()
                 ids.add(node["id"])
+            parents = {node["id"]: node["parentId"] for node in nodes}
+            verified = set()
+            for node_id in parents:
+                chain = set()
+                while node_id is not None and node_id not in verified:
+                    if node_id not in parents or node_id in chain:
+                        raise ValueError()
+                    chain.add(node_id)
+                    node_id = parents[node_id]
+                verified.update(chain)
             revision = edit["revision"]
         except (ValueError, TypeError, KeyError, OverflowError):
             self.send_error(400)

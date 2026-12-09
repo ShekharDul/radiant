@@ -4,7 +4,7 @@ Radiant is an open-source project for mapping ideas and code flows inside a codi
 
 ## Project status
 
-The first local prototype supports titled sessions. Click the paper to write thoughts, save, and reopen the same title to restore their text and positions. Skill installation, branching, themes, and agent summaries are planned.
+The local prototype supports titled sessions, a pannable and zoomable workspace, and linked child thoughts. Save and reopen the same title to restore text, positions, and links. Moving branches, saved theme preferences, skill installation, and agent summaries are planned.
 
 ## Run a session
 
@@ -17,6 +17,14 @@ python radiant.py "Checkout flow"
 Open the printed URL inside Codex. On the Windows setup tested here, the server needs to run in a host terminal that the in-app browser can reach. Click the workspace, type, then select **Save**. Use Ctrl+C in the terminal to stop the server. To return, run the same command with the same title and open the newly printed URL.
 
 Sessions are stored as UTF-8 JSON files in `~/.radiant/sessions`. The launcher prints the session file path. Use `--data-dir PATH` to choose another location.
+
+## Workspace controls
+
+- Click empty paper to start a thought. Click existing text to edit it.
+- Drag empty paper or scroll to pan. Hold Ctrl or Command while scrolling to zoom around the pointer. **Actions** also offers zoom controls and **Reset view**.
+- Click a thought and choose **Actions → Add child thought**, or press Alt+Enter while editing it.
+- Choose **Actions → Use dark paper** to preview a different contrast pair for the current visit.
+- Select **Save** or press Ctrl+S (Command+S on Mac) to save edits.
 
 ## Planned workflow
 

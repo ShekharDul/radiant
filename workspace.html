@@ -9,23 +9,96 @@
   header { display: flex; gap: 1rem; align-items: center; padding: .75rem 1rem; border-bottom: 1px solid #d6d3c6; }
   h1 { margin: 0 auto 0 0; font: 600 1.1rem Georgia, serif; overflow-wrap: anywhere; }
   button { font: inherit; padding: .3rem .8rem; color: inherit; background: transparent; border: 1px solid #89897c; border-radius: 4px; }
-  #paper { position: relative; min-height: calc(100vh - 4rem); }
+  body { height: 100dvh; display: flex; flex-direction: column; }
+  body.dark { background: #242621; color: #faf8ef; }
+  button { cursor: pointer; }
+  #paper { position: relative; flex: 1; overflow: clip; touch-action: none; cursor: crosshair; }
+  #world { position: absolute; transform-origin: 0 0; }
+  #links { position: absolute; width: 1px; height: 1px; overflow: visible; pointer-events: none; stroke: currentColor; opacity: .5; }
+  details { position: relative; }
+  summary { cursor: pointer; }
+  #actions { position: absolute; z-index: 1; right: 0; top: 100%; width: 13rem; padding: .6rem; background: Canvas; color: CanvasText; border: 1px solid; }
+  #actions button { display: block; width: 100%; text-align: left; margin: .2rem 0; }
+  #actions p { margin: .6rem .3rem; font-size: .85rem; }
+  .dark #hint { color: #dedfd7; }
   #hint { position: absolute; margin: 2rem; color: #595a50; pointer-events: none; }
   textarea { position: absolute; width: 16em; max-width: 90vw; min-height: 2em; resize: none; overflow: hidden; background: transparent; color: inherit; border: 0; font: 20px/1.5 Georgia, serif; padding: 2px; }
   :focus-visible { outline: 2px solid #526348; }
 </style>
 <header>
   <h1 id="title">Radiant</h1><span id="status" role="status"></span>
+  <details id="menu"><summary>Actions</summary><div id="actions">
+    <button id="child" disabled>Add child thought</button>
+    <button id="zoomIn">Zoom in</button><button id="zoomOut">Zoom out</button>
+    <button id="reset">Reset view</button><button id="theme">Use dark paper</button>
+    <p>Drag empty paper to pan. Scroll to pan, or hold Ctrl or ⌘ while scrolling to zoom.</p>
+  </div></details>
   <button id="save" disabled>Save</button>
 </header>
 <main id="paper" aria-label="Thought workspace" tabindex="0">
   <p id="hint" hidden>Click anywhere to write a thought.</p>
+  <div id="world"><svg id="links" aria-hidden="true"></svg></div>
 </main>
 <script type="module">
   const paper = document.querySelector("#paper");
   const hint = document.querySelector("#hint");
   const status = document.querySelector("#status");
   const save = document.querySelector("#save");
+  const world = document.querySelector("#world");
+  const menu = document.querySelector("#menu");
+  const child = document.querySelector("#child");
+  let selected;
+  let offsetX = 0, offsetY = 0, zoom = 1;
+  let press;
+
+  function paintView() {
+    world.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${zoom})`;
+  }
+  function localPoint(event) {
+    const rect = paper.getBoundingClientRect();
+    return {x: event.clientX - rect.left, y: event.clientY - rect.top};
+  }
+  function zoomAt(factor, x, y) {
+    const next = Math.min(4, Math.max(.25, zoom * factor));
+    offsetX = x - (x - offsetX) * next / zoom;
+    offsetY = y - (y - offsetY) * next / zoom;
+    zoom = next;
+    paintView();
+  }
+  function centerZoom(factor) {
+    zoomAt(factor, paper.clientWidth / 2, paper.clientHeight / 2);
+  }
+  document.querySelector("#zoomIn").onclick = () => centerZoom(1.25);
+  document.querySelector("#zoomOut").onclick = () => centerZoom(.8);
+  document.querySelector("#reset").onclick = () => {
+    offsetX = offsetY = 0;
+    zoom = 1;
+    paintView();
+  };
+  document.querySelector("#theme").onclick = event => {
+    const dark = document.body.classList.toggle("dark");
+    event.currentTarget.textContent = dark ? "Use light paper" : "Use dark paper";
+  };
+  menu.addEventListener("click", event => {
+    if (event.target.tagName === "BUTTON") menu.open = false;
+  });
+  document.addEventListener("pointerdown", event => {
+    if (!menu.contains(event.target)) menu.open = false;
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && menu.open) {
+      menu.open = false;
+      menu.querySelector("summary").focus();
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      save.click();
+    }
+    if (event.altKey && event.key === "Enter" && event.target.tagName === "TEXTAREA") {
+      event.preventDefault();
+      child.click();
+    }
+  });
   let session;
   let changes = 0;
   let savedChanges = 0;
@@ -43,7 +116,11 @@
     field.style.left = node.x + "px";
     field.style.top = node.y + "px";
     field.value = node.text;
-    paper.append(field);
+    world.append(field);
+    field.addEventListener("focus", () => {
+      selected = node;
+      child.disabled = false;
+    });
     function size() {
       field.style.height = "auto";
       field.style.height = field.scrollHeight + "px";
@@ -58,21 +135,78 @@
     return field;
   }
 
-  function startThought(x, y) {
-    const node = {id: crypto.randomUUID(), parentId: null, text: "", x, y};
+  function drawLink(parent, node) {
+    const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+    line.setAttribute("x1", parent.x + 12);
+    line.setAttribute("y1", parent.y + 34);
+    line.setAttribute("x2", node.x);
+    line.setAttribute("y2", node.y + 12);
+    document.querySelector("#links").append(line);
+  }
+  function startThought(x, y, parent = null) {
+    const node = {id: crypto.randomUUID(), parentId: parent?.id ?? null, text: "", x, y};
     session.nodes.push(node);
-    showNode(node).focus();
+    if (parent) drawLink(parent, node);
+    showNode(node).focus({preventScroll: true});
     changed();
   }
-  paper.addEventListener("click", event => {
-    if (!session || event.target !== paper) return;
-    const rect = paper.getBoundingClientRect();
-    startThought(event.clientX - rect.left, event.clientY - rect.top);
+  child.onclick = () => {
+    if (!selected) return;
+    const siblings = session.nodes.filter(node => node.parentId === selected.id);
+    const x = selected.x + 48;
+    let y = selected.y + 72;
+    for (const sibling of siblings) y = Math.max(y, sibling.y + 72);
+    if (x * zoom + offsetX + 80 > paper.clientWidth || y * zoom + offsetY + 48 > paper.clientHeight ||
+        x * zoom + offsetX < 0 || y * zoom + offsetY < 0) {
+      offsetX = paper.clientWidth / 3 - x * zoom;
+      offsetY = paper.clientHeight / 2 - y * zoom;
+      paintView();
+    }
+    startThought(x, y, selected);
+  };
+  paper.addEventListener("pointerdown", event => {
+    if (!session || event.target !== paper || !event.isPrimary || event.button !== 0) return;
+    const {x, y} = localPoint(event);
+    press = {id: event.pointerId, x, y, offsetX, offsetY, moved: false};
+    paper.setPointerCapture(event.pointerId);
+  });
+  paper.addEventListener("pointermove", event => {
+    if (!press || press.id !== event.pointerId) return;
+    const {x, y} = localPoint(event);
+    const dx = x - press.x, dy = y - press.y;
+    if (!press.moved && Math.hypot(dx, dy) < 4) return;
+    press.moved = true;
+    offsetX = press.offsetX + dx;
+    offsetY = press.offsetY + dy;
+    paintView();
+  });
+  paper.addEventListener("pointerup", event => {
+    if (!press || press.id !== event.pointerId) return;
+    if (!press.moved) startThought((press.x - offsetX) / zoom, (press.y - offsetY) / zoom);
+    press = null;
+  });
+  paper.addEventListener("lostpointercapture", () => { press = null; });
+  paper.addEventListener("wheel", event => {
+    event.preventDefault();
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? paper.clientHeight : 1;
+    const {x, y} = localPoint(event);
+    if (event.ctrlKey || event.metaKey) zoomAt(Math.exp(-event.deltaY * unit / 400), x, y);
+    else {
+      offsetX -= event.deltaX * unit;
+      offsetY -= event.deltaY * unit;
+      paintView();
+    }
+  }, {passive: false});
+  paper.addEventListener("contextmenu", event => {
+    if (!session || event.target.tagName === "TEXTAREA") return;
+    event.preventDefault();
+    menu.open = true;
+    menu.querySelector("summary").focus();
   });
   paper.addEventListener("keydown", event => {
     if (session && event.target === paper && event.key === "Enter") {
       event.preventDefault();
-      startThought(24, 24);
+      startThought((24 - offsetX) / zoom, (24 - offsetY) / zoom);
     }
   });
   save.addEventListener("click", async () => {
@@ -107,6 +241,16 @@
     document.title = session.title + " · Radiant";
     hint.hidden = session.nodes.length > 0;
     session.nodes.forEach(showNode);
+    if (session.nodes.length && !session.nodes.some(node =>
+      node.x >= 0 && node.y >= 0 && node.x < paper.clientWidth && node.y < paper.clientHeight)) {
+      offsetX = 24 - session.nodes[0].x;
+      offsetY = 24 - session.nodes[0].y;
+      paintView();
+    }
+    const byId = new Map(session.nodes.map(node => [node.id, node]));
+    for (const node of session.nodes) {
+      if (byId.has(node.parentId)) drawLink(byId.get(node.parentId), node);
+    }
   } catch {
     status.textContent = "Could not open this session. Reload to retry.";
   }
