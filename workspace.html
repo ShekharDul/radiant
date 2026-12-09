@@ -32,11 +32,15 @@
   .thought textarea:focus { outline: none; }
   .thought.draft { pointer-events: none; }
   .draft .move { display: none; }
+  @media (prefers-reduced-motion: no-preference) {
+    .new-link { stroke-dasharray: 1; animation: draw-link 240ms ease-out; }
+    @keyframes draw-link { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+  }
 </style>
 <header>
   <h1 id="title">Radiant</h1><span id="status" role="status"></span>
   <details id="menu"><summary>Actions</summary><div id="actions">
-    <button id="child" disabled>Add child thought</button>
+    <button id="child" disabled>Add child thought (Tab)</button>
     <button id="zoomIn">Zoom in</button><button id="zoomOut">Zoom out</button>
     <button id="reset">Reset view</button><button id="theme">Use dark paper</button>
     <p>Drag empty paper to pan. Scroll to pan, or hold Ctrl or ⌘ while scrolling to zoom.</p>
@@ -115,7 +119,9 @@
       event.preventDefault();
       save.click();
     }
-    if (event.altKey && event.key === "Enter" && event.target.tagName === "TEXTAREA") {
+    const branchKey = event.key === "Tab" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
+    if ((branchKey || (event.altKey && event.key === "Enter")) &&
+        event.target.tagName === "TEXTAREA" && selected?.text.trim() && !event.isComposing) {
       event.preventDefault();
       child.click();
     }
@@ -131,7 +137,7 @@
     save.disabled = saving;
   }
 
-  function showNode(node, draft = false) {
+  function showNode(node, draft = false, preview = null) {
     const box = document.createElement("div");
     box.className = "thought";
     box.classList.toggle("draft", draft);
@@ -141,6 +147,9 @@
     const field = document.createElement("textarea");
     field.setAttribute("aria-label", "Thought");
     field.value = node.text;
+    field.addEventListener("pointerdown", event => {
+      if (!draft && !event.shiftKey) beginMove(event, node, true);
+    });
     const handle = document.createElement("button");
     handle.className = "move";
     handle.textContent = "Move branch";
@@ -155,6 +164,7 @@
     });
     field.addEventListener("blur", () => {
       if (draft) {
+        preview?.remove();
         box.remove();
         hint.hidden = session.nodes.length > 0;
       }
@@ -176,7 +186,7 @@
         selected = node;
         child.disabled = false;
         const parent = session.nodes.find(item => item.id === node.parentId);
-        if (parent) drawLink(parent, node);
+        if (parent && !preview?.isConnected) drawLink(parent, node);
       } else if (!node.text.trim() && !session.nodes.some(item => item.parentId === node.id)) {
         session.nodes = session.nodes.filter(item => item !== node);
         fields.delete(node.id);
@@ -192,23 +202,44 @@
     return field;
   }
 
-  function drawLink(parent, node) {
+  function drawLink(parent, node, animate = false) {
     const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
-    line.setAttribute("x1", parent.x + 12);
-    line.setAttribute("y1", parent.y + 34);
-    line.setAttribute("x2", node.x);
-    line.setAttribute("y2", node.y + 12);
+    const p = fields.get(parent.id), n = fields.get(node.id);
+    line.setAttribute("x1", parseFloat(p.style.left) + 12);
+    line.setAttribute("y1", parseFloat(p.style.top) + 32);
+    line.setAttribute("x2", n ? parseFloat(n.style.left) : node.x);
+    line.setAttribute("y2", (n ? parseFloat(n.style.top) : node.y) + 16);
+    if (animate) {
+      line.setAttribute("pathLength", "1");
+      line.classList.add("new-link");
+    }
     document.querySelector("#links").append(line);
+    return line;
   }
   function startThought(x, y, parent = null) {
     const node = {id: crypto.randomUUID(), parentId: parent?.id ?? null, text: "", x, y};
-    showNode(node, true).focus({preventScroll: true});
+    const preview = parent ? drawLink(parent, node, true) : null;
+    showNode(node, true, preview).focus({preventScroll: true});
   }
   function childPosition(parent, excludeId) {
-    const siblings = session.nodes.filter(node => node.parentId === parent.id && node.id !== excludeId);
-    const x = parent.x + 48;
-    let y = parent.y + 72;
-    for (const sibling of siblings) y = Math.max(y, sibling.y + 72);
+    const parentBox = fields.get(parent.id);
+    const width = parentBox.offsetWidth, height = 64, gap = 24;
+    let x = parent.x + 48;
+    const y = parent.y + parentBox.offsetHeight + gap;
+    const obstacles = [];
+    for (const node of session.nodes) {
+      if (node.id === excludeId) continue;
+      const box = fields.get(node.id);
+      obstacles.push([node.x, node.y, node.x + box.offsetWidth, node.y + box.offsetHeight]);
+    }
+    for (const line of document.querySelector("#links").children) {
+      const bounds = line.getBBox();
+      obstacles.push([bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height]);
+    }
+    obstacles.sort((a, b) => a[0] - b[0]);
+    for (const [left, top, right, bottom] of obstacles) {
+      if (y < bottom + gap && y + height + gap > top && x < right + gap && x + width + gap > left) x = right + gap;
+    }
     return {x, y};
   }
   child.onclick = () => {
@@ -223,9 +254,9 @@
     startThought(x, y, selected);
   };
 
-  function beginMove(event, root) {
+  function beginMove(event, root, reposition = false) {
     if (!event.isPrimary || event.button !== 0) return;
-    event.preventDefault();
+    if (!reposition) event.preventDefault();
     const children = new Map();
     for (const node of session.nodes) {
       if (!children.has(node.parentId)) children.set(node.parentId, []);
@@ -235,17 +266,19 @@
     for (const node of branch) {
       for (const child of children.get(node.id) ?? []) branch.add(child);
     }
-    moving = {root, branch, id: event.pointerId, target: null, active: false,
+    moving = {root, branch, reposition, id: event.pointerId, target: null, active: false,
       startX: event.clientX, startY: event.clientY};
-    paper.setPointerCapture(event.pointerId);
+    event.currentTarget.setPointerCapture(event.pointerId);
+    moving.capture = event.currentTarget;
   }
   function endMove() {
     if (!moving) return;
-    const {id, target} = moving;
+    const {id, target, capture, reposition, active, branch} = moving;
     moving = null;
     target?.classList.remove("destination");
     dragHint.hidden = true;
-    if (paper.hasPointerCapture(id)) paper.releasePointerCapture(id);
+    if (reposition && active) positionBranch(branch, 0, 0);
+    if (capture.hasPointerCapture(id)) capture.releasePointerCapture(id);
   }
   function previewMove(event) {
     const hit = document.elementFromPoint(event.clientX, event.clientY);
@@ -262,7 +295,15 @@
     return {parent, allowed};
   }
   function dropBranch(event) {
-    const {root, branch, active} = moving;
+    const {root, branch, active, reposition, startX, startY} = moving;
+    if (reposition) {
+      endMove();
+      if (active) {
+        positionBranch(branch, (event.clientX - startX) / zoom, (event.clientY - startY) / zoom, true);
+        changed();
+      }
+      return;
+    }
     const {parent, allowed} = previewMove(event);
     endMove();
     if (!active || !allowed) return;
@@ -271,16 +312,19 @@
       {x: (point.x - offsetX) / zoom, y: (point.y - offsetY) / zoom};
     const dx = destination.x - root.x, dy = destination.y - root.y;
     root.parentId = parent?.id ?? null;
-    for (const node of branch) {
-      node.x += dx;
-      node.y += dy;
-      const box = fields.get(node.id);
-      box.style.left = node.x + "px";
-      box.style.top = node.y + "px";
-    }
-    redrawLinks();
+    positionBranch(branch, dx, dy, true);
     fields.get(root.id).querySelector("textarea").focus({preventScroll: true});
     changed();
+  }
+  function positionBranch(branch, dx, dy, commit = false) {
+    for (const node of branch) {
+      const x = node.x + dx, y = node.y + dy;
+      const box = fields.get(node.id);
+      box.style.left = x + "px";
+      box.style.top = y + "px";
+      if (commit) Object.assign(node, {x, y});
+    }
+    redrawLinks();
   }
   paper.addEventListener("pointerdown", event => {
     if (!session || event.target !== paper || !event.isPrimary || event.button !== 0) return;
@@ -291,7 +335,10 @@
   paper.addEventListener("pointermove", event => {
     if (moving?.id === event.pointerId) {
       if (Math.hypot(event.clientX - moving.startX, event.clientY - moving.startY) >= 4) moving.active = true;
-      if (moving.active) previewMove(event);
+      if (moving.active && moving.reposition) {
+        event.preventDefault();
+        positionBranch(moving.branch, (event.clientX - moving.startX) / zoom, (event.clientY - moving.startY) / zoom);
+      } else if (moving.active) previewMove(event);
       return;
     }
     if (!press || press.id !== event.pointerId) return;
