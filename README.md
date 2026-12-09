@@ -4,7 +4,19 @@ Radiant is an open-source project for mapping ideas and code flows inside a codi
 
 ## Project status
 
-Radiant is in the planning stage. The planned skill will support Codex, Cursor, and Claude Code on Windows and macOS, with installation instructions on a dedicated website.
+The first local prototype supports titled sessions. Click the paper to write thoughts, save, and reopen the same title to restore their text and positions. Skill installation, branching, themes, and agent summaries are planned.
+
+## Run a session
+
+From the repository folder, run this command with Python 3 on Windows:
+
+```powershell
+python radiant.py "Checkout flow"
+```
+
+Open the printed URL inside Codex. On the Windows setup tested here, the server needs to run in a host terminal that the in-app browser can reach. Click the workspace, type, then select **Save**. Use Ctrl+C in the terminal to stop the server. To return, run the same command with the same title and open the newly printed URL.
+
+Sessions are stored as UTF-8 JSON files in `~/.radiant/sessions`. The launcher prints the session file path. Use `--data-dir PATH` to choose another location.
 
 ## Planned workflow
 

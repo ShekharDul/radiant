@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radiant</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; color: #292923; background: #faf8ef; font: 16px "Segoe UI", sans-serif; }
+  header { display: flex; gap: 1rem; align-items: center; padding: .75rem 1rem; border-bottom: 1px solid #d6d3c6; }
+  h1 { margin: 0 auto 0 0; font: 600 1.1rem Georgia, serif; overflow-wrap: anywhere; }
+  button { font: inherit; padding: .3rem .8rem; color: inherit; background: transparent; border: 1px solid #89897c; border-radius: 4px; }
+  #paper { position: relative; min-height: calc(100vh - 4rem); }
+  #hint { position: absolute; margin: 2rem; color: #595a50; pointer-events: none; }
+  textarea { position: absolute; width: 16em; max-width: 90vw; min-height: 2em; resize: none; overflow: hidden; background: transparent; color: inherit; border: 0; font: 20px/1.5 Georgia, serif; padding: 2px; }
+  :focus-visible { outline: 2px solid #526348; }
+</style>
+<header>
+  <h1 id="title">Radiant</h1><span id="status" role="status"></span>
+  <button id="save" disabled>Save</button>
+</header>
+<main id="paper" aria-label="Thought workspace" tabindex="0">
+  <p id="hint" hidden>Click anywhere to write a thought.</p>
+</main>
+<script type="module">
+  const paper = document.querySelector("#paper");
+  const hint = document.querySelector("#hint");
+  const status = document.querySelector("#status");
+  const save = document.querySelector("#save");
+  let session;
+  let changes = 0;
+  let savedChanges = 0;
+  let saving = false;
+
+  function changed() {
+    changes++;
+    status.textContent = "Unsaved";
+    save.disabled = saving;
+  }
+
+  function showNode(node) {
+    const field = document.createElement("textarea");
+    field.setAttribute("aria-label", "Thought");
+    field.style.left = node.x + "px";
+    field.style.top = node.y + "px";
+    field.value = node.text;
+    paper.append(field);
+    function size() {
+      field.style.height = "auto";
+      field.style.height = field.scrollHeight + "px";
+    }
+    size();
+    field.addEventListener("input", () => {
+      node.text = field.value;
+      size();
+      changed();
+    });
+    hint.hidden = true;
+    return field;
+  }
+
+  function startThought(x, y) {
+    const node = {id: crypto.randomUUID(), parentId: null, text: "", x, y};
+    session.nodes.push(node);
+    showNode(node).focus();
+    changed();
+  }
+  paper.addEventListener("click", event => {
+    if (!session || event.target !== paper) return;
+    const rect = paper.getBoundingClientRect();
+    startThought(event.clientX - rect.left, event.clientY - rect.top);
+  });
+  paper.addEventListener("keydown", event => {
+    if (session && event.target === paper && event.key === "Enter") {
+      event.preventDefault();
+      startThought(24, 24);
+    }
+  });
+  save.addEventListener("click", async () => {
+    saving = true;
+    save.disabled = true;
+    const submitted = changes;
+    try {
+      const result = await fetch("/session", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({revision: session.revision, nodes: session.nodes})
+      });
+      if (result.status === 409) throw new Error("Save conflict. Copy your edits before reloading.");
+      if (!result.ok) throw new Error("Save failed. Try again.");
+      session.revision = (await result.json()).revision;
+      savedChanges = submitted;
+      status.textContent = changes === submitted ? "Saved" : "Unsaved";
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      saving = false;
+      save.disabled = savedChanges === changes;
+    }
+  });
+  window.addEventListener("beforeunload", event => {
+    if (changes !== savedChanges) event.preventDefault();
+  });
+  try {
+    const response = await fetch("/session");
+    if (!response.ok) throw new Error();
+    session = await response.json();
+    document.querySelector("#title").textContent = session.title;
+    document.title = session.title + " · Radiant";
+    hint.hidden = session.nodes.length > 0;
+    session.nodes.forEach(showNode);
+  } catch {
+    status.textContent = "Could not open this session. Reload to retry.";
+  }
+</script>
+</html>
