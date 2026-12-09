@@ -30,6 +30,8 @@
   #dragHint { position: fixed; z-index: 2; padding: .3rem .6rem; background: Canvas; color: CanvasText; border: 1px solid; pointer-events: none; }
   :focus-visible { outline: 2px solid #526348; }
   .thought textarea:focus { outline: none; }
+  .thought.draft { pointer-events: none; }
+  .draft .move { display: none; }
 </style>
 <header>
   <h1 id="title">Radiant</h1><span id="status" role="status"></span>
@@ -129,9 +131,10 @@
     save.disabled = saving;
   }
 
-  function showNode(node) {
+  function showNode(node, draft = false) {
     const box = document.createElement("div");
     box.className = "thought";
+    box.classList.toggle("draft", draft);
     box.dataset.id = node.id;
     box.style.left = node.x + "px";
     box.style.top = node.y + "px";
@@ -145,10 +148,16 @@
     handle.addEventListener("pointerdown", event => beginMove(event, node));
     box.append(field, handle);
     world.append(box);
-    fields.set(node.id, box);
+    if (!draft) fields.set(node.id, box);
     field.addEventListener("focus", () => {
-      selected = node;
-      child.disabled = false;
+      selected = draft ? null : node;
+      child.disabled = draft;
+    });
+    field.addEventListener("blur", () => {
+      if (draft) {
+        box.remove();
+        hint.hidden = session.nodes.length > 0;
+      }
     });
     function size() {
       field.style.height = "auto";
@@ -158,6 +167,25 @@
     field.addEventListener("input", () => {
       node.text = field.value;
       size();
+      if (draft) {
+        if (!node.text.trim()) return;
+        draft = false;
+        box.classList.remove("draft");
+        fields.set(node.id, box);
+        session.nodes.push(node);
+        selected = node;
+        child.disabled = false;
+        const parent = session.nodes.find(item => item.id === node.parentId);
+        if (parent) drawLink(parent, node);
+      } else if (!node.text.trim() && !session.nodes.some(item => item.parentId === node.id)) {
+        session.nodes = session.nodes.filter(item => item !== node);
+        fields.delete(node.id);
+        draft = true;
+        box.classList.add("draft");
+        selected = null;
+        child.disabled = true;
+        redrawLinks();
+      }
       changed();
     });
     hint.hidden = true;
@@ -174,10 +202,7 @@
   }
   function startThought(x, y, parent = null) {
     const node = {id: crypto.randomUUID(), parentId: parent?.id ?? null, text: "", x, y};
-    session.nodes.push(node);
-    if (parent) drawLink(parent, node);
-    showNode(node).focus({preventScroll: true});
-    changed();
+    showNode(node, true).focus({preventScroll: true});
   }
   function childPosition(parent, excludeId) {
     const siblings = session.nodes.filter(node => node.parentId === parent.id && node.id !== excludeId);
@@ -345,8 +370,19 @@
     paintTheme();
     document.querySelector("#title").textContent = session.title;
     document.title = session.title + " · Radiant";
+    // Old sessions can contain blank clicks. Keep ancestors of written thoughts.
+    const nodesById = new Map(session.nodes.map(node => [node.id, node]));
+    const keep = new Set();
+    for (let node of session.nodes) {
+      if (!node.text.trim()) continue;
+      while (node && !keep.has(node.id)) {
+        keep.add(node.id);
+        node = nodesById.get(node.parentId);
+      }
+    }
+    session.nodes = session.nodes.filter(node => keep.has(node.id));
     hint.hidden = session.nodes.length > 0;
-    session.nodes.forEach(showNode);
+    session.nodes.forEach(node => showNode(node));
     if (session.nodes.length && !session.nodes.some(node =>
       node.x >= 0 && node.y >= 0 && node.x < paper.clientWidth && node.y < paper.clientHeight)) {
       offsetX = 24 - session.nodes[0].x;
