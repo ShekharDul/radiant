@@ -26,6 +26,7 @@ To start a separate session with an existing title, run `python radiant.py "Chec
 - Drag empty paper or scroll to pan. Hold Ctrl or Command while scrolling to zoom around the pointer. **Actions** also offers zoom controls and **Reset view**.
 - Click a written thought and press **Tab**. A line draws toward an open spot with the cursor ready to type. Click away before writing to discard the preview. **Actions → Add child thought** and Alt+Enter also start a branch.
 - Drag the text of a thought to reposition its whole branch while keeping its parent. Click to edit, or Shift-drag to select text.
+- A single child connects directly to the middle of its parent's right edge. Additional children share elbow connectors and appear in creation order from top to bottom. Automatic placement centers siblings around the parent and respects manually positioned thoughts.
 - Click or hover over a thought to reveal **Move branch**. Drag that label onto another thought to attach the branch, or onto empty paper to make it a separate tree. All descendants move with it. Press Escape during a drag to cancel.
 - Choose **Actions → Use dark paper** or **Use light paper**, then **Save** to remember the choice for that session. Older sessions start with light paper.
 - Select **Save** or press Ctrl+S (Command+S on Mac) to save edits.

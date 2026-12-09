@@ -14,7 +14,7 @@
   button { cursor: pointer; }
   #paper { position: relative; flex: 1; overflow: clip; touch-action: none; cursor: crosshair; }
   #world { position: absolute; transform-origin: 0 0; }
-  #links { position: absolute; width: 1px; height: 1px; overflow: visible; pointer-events: none; stroke: currentColor; opacity: .5; }
+  #links { position: absolute; width: 1px; height: 1px; overflow: visible; pointer-events: none; stroke: currentColor; fill: none; opacity: .5; }
   details { position: relative; }
   summary { cursor: pointer; }
   #actions { position: absolute; z-index: 1; right: 0; top: 100%; width: 13rem; padding: .6rem; background: Canvas; color: CanvasText; border: 1px solid; }
@@ -23,9 +23,12 @@
   .dark #hint { color: #dedfd7; }
   #hint { position: absolute; margin: 2rem; color: #595a50; pointer-events: none; }
   .thought { position: absolute; }
-  textarea { display: block; width: 16em; max-width: 90vw; min-height: 2em; resize: none; overflow: hidden; background: transparent; color: inherit; border: 0; font: 20px/1.5 Georgia, serif; padding: 2px; }
+  .text-size, textarea { font: 20px/1.5 Georgia, serif; padding: 2px; border: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .text-size { display: block; visibility: hidden; width: max-content; min-width: 1ch; max-width: min(16em, 90vw); }
+  textarea { position: absolute; inset: 0; width: 100%; height: 100%; resize: none; overflow: hidden; background: transparent; color: inherit; }
   .move { position: absolute; z-index: 1; bottom: 100%; left: 0; font-size: .8rem; padding: 1px 5px; opacity: 0; pointer-events: none; cursor: grab; touch-action: none; }
   .thought:is(:hover, :focus-within) .move { opacity: 1; pointer-events: auto; }
+  .move { white-space: nowrap; }
   .destination { outline: 2px dashed currentColor; }
   #dragHint { position: fixed; z-index: 2; padding: .3rem .6rem; background: Canvas; color: CanvasText; border: 1px solid; pointer-events: none; }
   :focus-visible { outline: 2px solid #526348; }
@@ -66,6 +69,7 @@
   const fields = new Map();
   const dragHint = document.querySelector("#dragHint");
   let moving;
+  let pendingChild;
 
   function paintView() {
     world.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${zoom})`;
@@ -137,7 +141,7 @@
     save.disabled = saving;
   }
 
-  function showNode(node, draft = false, preview = null) {
+  function showNode(node, draft = false) {
     const box = document.createElement("div");
     box.className = "thought";
     box.classList.toggle("draft", draft);
@@ -155,7 +159,11 @@
     handle.textContent = "Move branch";
     handle.title = "Drag onto a thought to attach, or onto paper to detach";
     handle.addEventListener("pointerdown", event => beginMove(event, node));
-    box.append(field, handle);
+    const measure = document.createElement("span");
+    measure.className = "text-size";
+    measure.setAttribute("aria-hidden", "true");
+    measure.textContent = field.value + "\u200b";
+    box.append(measure, field, handle);
     world.append(box);
     if (!draft) fields.set(node.id, box);
     field.addEventListener("focus", () => {
@@ -164,19 +172,19 @@
     });
     field.addEventListener("blur", () => {
       if (draft) {
-        preview?.remove();
+        if (pendingChild === node) {
+          pendingChild = null;
+          fields.delete(node.id);
+          for (const saved of session.nodes) place(saved, saved.x, saved.y);
+          redrawLinks();
+        }
         box.remove();
         hint.hidden = session.nodes.length > 0;
       }
     });
-    function size() {
-      field.style.height = "auto";
-      field.style.height = field.scrollHeight + "px";
-    }
-    size();
     field.addEventListener("input", () => {
       node.text = field.value;
-      size();
+      measure.textContent = field.value + "\u200b";
       if (draft) {
         if (!node.text.trim()) return;
         draft = false;
@@ -185,8 +193,7 @@
         session.nodes.push(node);
         selected = node;
         child.disabled = false;
-        const parent = session.nodes.find(item => item.id === node.parentId);
-        if (parent && !preview?.isConnected) drawLink(parent, node);
+        pendingChild = null;
       } else if (!node.text.trim() && !session.nodes.some(item => item.parentId === node.id)) {
         session.nodes = session.nodes.filter(item => item !== node);
         fields.delete(node.id);
@@ -194,64 +201,112 @@
         box.classList.add("draft");
         selected = null;
         child.disabled = true;
-        redrawLinks();
       }
+      layoutFamily();
       changed();
     });
     hint.hidden = true;
     return field;
   }
 
-  function drawLink(parent, node, animate = false) {
-    const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
-    const p = fields.get(parent.id), n = fields.get(node.id);
-    line.setAttribute("x1", parseFloat(p.style.left) + 12);
-    line.setAttribute("y1", parseFloat(p.style.top) + 32);
-    line.setAttribute("x2", n ? parseFloat(n.style.left) : node.x);
-    line.setAttribute("y2", (n ? parseFloat(n.style.top) : node.y) + 16);
-    if (animate) {
-      line.setAttribute("pathLength", "1");
-      line.classList.add("new-link");
+  function place(node, x, y, commit = false) {
+    const box = fields.get(node.id);
+    box.style.left = x + "px";
+    box.style.top = y + "px";
+    if (commit) Object.assign(node, {x, y});
+  }
+  function layoutFamily() {
+    const nodes = pendingChild ? [...session.nodes, pendingChild] : session.nodes;
+    const children = new Map();
+    const families = new Map();
+    const fixed = [];
+    for (const node of nodes) {
+      if (node.parentId) {
+        if (!families.has(node.parentId)) families.set(node.parentId, []);
+        families.get(node.parentId).push(node);
+      }
+      if (node.parentId && node.autoPlaced === true) {
+        if (!children.has(node.parentId)) children.set(node.parentId, []);
+        children.get(node.parentId).push(node);
+      } else fixed.push(node);
     }
-    document.querySelector("#links").append(line);
-    return line;
+    // Reserve the tallest part of each subtree so cousins also have room.
+    const order = [...fixed];
+    for (const node of order) {
+      for (const child of children.get(node.id) ?? []) order.push(child);
+    }
+    const spans = new Map();
+    const gap = 28;
+    for (let i = order.length - 1; i >= 0; i--) {
+      const node = order[i], kids = children.get(node.id) ?? [];
+      const step = kids.reduce((max, kid) => Math.max(max, spans.get(kid.id)), 0) + gap;
+      spans.set(node.id, Math.max(fields.get(node.id).offsetHeight, kids.length * step - gap));
+    }
+    const occupied = [];
+    function reserve(node, x, y) {
+      const box = fields.get(node.id);
+      occupied.push({left: x, right: x + box.offsetWidth, top: y, bottom: y + box.offsetHeight});
+    }
+    for (const node of fixed) reserve(node, node.x, node.y);
+    for (const parent of order) {
+      const kids = children.get(parent.id);
+      if (!kids) continue;
+      const box = fields.get(parent.id);
+      const mid = parseFloat(box.style.top) + box.offsetHeight / 2;
+      const step = kids.reduce((max, kid) => Math.max(max, spans.get(kid.id)), 0) + gap;
+      const width = kids.reduce((max, kid) => Math.max(max, fields.get(kid.id).offsetWidth), 0);
+      let x = parseFloat(box.style.left) + box.offsetWidth + 72;
+      // Pinned siblings keep their positions and still occupy their creation-order slots.
+      const family = families.get(parent.id);
+      const centers = new Map();
+      let previous = -Infinity;
+      family.forEach((kid, index) => {
+        const center = kid.autoPlaced === true ?
+          Math.max(mid + (index - (family.length - 1) / 2) * step, previous + step) :
+          kid.y + fields.get(kid.id).offsetHeight / 2;
+        centers.set(kid.id, center);
+        previous = center;
+      });
+      let next = Infinity;
+      for (const kid of [...family].reverse()) {
+        const center = centers.get(kid.id);
+        next = kid.autoPlaced === true ? Math.min(center, next - step) : center;
+        centers.set(kid.id, next);
+      }
+      const top = kids.reduce((min, kid) => Math.min(min, centers.get(kid.id) - spans.get(kid.id) / 2), Infinity);
+      const bottom = kids.reduce((max, kid) => Math.max(max, centers.get(kid.id) + spans.get(kid.id) / 2), -Infinity);
+      for (const obstacle of occupied.slice().sort((a, b) => a.left - b.left)) {
+        if (top < obstacle.bottom + gap && bottom > obstacle.top - gap &&
+            x < obstacle.right + gap && x + width > obstacle.left - gap) x = obstacle.right + gap;
+      }
+      kids.forEach(kid => {
+        const y = centers.get(kid.id) - fields.get(kid.id).offsetHeight / 2;
+        place(kid, x, y, !pendingChild);
+        reserve(kid, x, y);
+      });
+    }
+    redrawLinks();
   }
   function startThought(x, y, parent = null) {
     const node = {id: crypto.randomUUID(), parentId: parent?.id ?? null, text: "", x, y};
-    const preview = parent ? drawLink(parent, node, true) : null;
-    showNode(node, true, preview).focus({preventScroll: true});
-  }
-  function childPosition(parent, excludeId) {
-    const parentBox = fields.get(parent.id);
-    const width = parentBox.offsetWidth, height = 64, gap = 24;
-    let x = parent.x + 48;
-    const y = parent.y + parentBox.offsetHeight + gap;
-    const obstacles = [];
-    for (const node of session.nodes) {
-      if (node.id === excludeId) continue;
-      const box = fields.get(node.id);
-      obstacles.push([node.x, node.y, node.x + box.offsetWidth, node.y + box.offsetHeight]);
-    }
-    for (const line of document.querySelector("#links").children) {
-      const bounds = line.getBBox();
-      obstacles.push([bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height]);
-    }
-    obstacles.sort((a, b) => a[0] - b[0]);
-    for (const [left, top, right, bottom] of obstacles) {
-      if (y < bottom + gap && y + height + gap > top && x < right + gap && x + width + gap > left) x = right + gap;
-    }
-    return {x, y};
-  }
-  child.onclick = () => {
-    if (!selected) return;
-    const {x, y} = childPosition(selected);
-    if (x * zoom + offsetX + 80 > paper.clientWidth || y * zoom + offsetY + 48 > paper.clientHeight ||
-        x * zoom + offsetX < 0 || y * zoom + offsetY < 0) {
-      offsetX = paper.clientWidth / 3 - x * zoom;
-      offsetY = paper.clientHeight / 2 - y * zoom;
+    const field = showNode(node, true);
+    field.focus({preventScroll: true});
+    if (!parent) return;
+    node.autoPlaced = true;
+    pendingChild = node;
+    fields.set(node.id, field.parentElement);
+    layoutFamily();
+    const box = fields.get(node.id);
+    const left = parseFloat(box.style.left), top = parseFloat(box.style.top);
+    if (left * zoom + offsetX + 80 > paper.clientWidth || top * zoom + offsetY + 48 > paper.clientHeight ||
+        left * zoom + offsetX < 0 || top * zoom + offsetY < 0) {
+      offsetX = paper.clientWidth / 2 - left * zoom;
+      offsetY = paper.clientHeight / 2 - top * zoom;
       paintView();
     }
-    startThought(x, y, selected);
+  }
+  child.onclick = () => {
+    if (selected) startThought(selected.x, selected.y, selected);
   };
 
   function beginMove(event, root, reposition = false) {
@@ -299,6 +354,7 @@
     if (reposition) {
       endMove();
       if (active) {
+        root.autoPlaced = false;
         positionBranch(branch, (event.clientX - startX) / zoom, (event.clientY - startY) / zoom, true);
         changed();
       }
@@ -308,21 +364,24 @@
     endMove();
     if (!active || !allowed) return;
     const point = localPoint(event);
-    const destination = parent ? childPosition(parent, root.id) :
+    const destination = parent ? {x: parent.x + fields.get(parent.id).offsetWidth + 72, y: parent.y} :
       {x: (point.x - offsetX) / zoom, y: (point.y - offsetY) / zoom};
     const dx = destination.x - root.x, dy = destination.y - root.y;
+    root.autoPlaced = Boolean(parent);
+    if (parent && parent.id !== root.parentId) {
+      session.nodes = session.nodes.filter(node => node !== root);
+      session.nodes.push(root);
+    }
     root.parentId = parent?.id ?? null;
     positionBranch(branch, dx, dy, true);
+    layoutFamily();
     fields.get(root.id).querySelector("textarea").focus({preventScroll: true});
     changed();
   }
   function positionBranch(branch, dx, dy, commit = false) {
     for (const node of branch) {
       const x = node.x + dx, y = node.y + dy;
-      const box = fields.get(node.id);
-      box.style.left = x + "px";
-      box.style.top = y + "px";
-      if (commit) Object.assign(node, {x, y});
+      place(node, x, y, commit);
     }
     redrawLinks();
   }
@@ -440,11 +499,36 @@
   } catch {
     status.textContent = "Could not open this session. Reload to retry.";
   }
+  window.addEventListener("resize", () => { if (session) redrawLinks(); });
   function redrawLinks() {
     document.querySelector("#links").replaceChildren();
-    const byId = new Map(session.nodes.map(node => [node.id, node]));
-    for (const node of session.nodes) {
-      if (byId.has(node.parentId)) drawLink(byId.get(node.parentId), node);
+    const nodes = pendingChild ? [...session.nodes, pendingChild] : session.nodes;
+    const routes = new Map();
+    for (const node of nodes) {
+      if (!node.parentId) continue;
+      const left = parseFloat(fields.get(node.id).style.left);
+      const route = routes.get(node.parentId) ?? {count: 0, left};
+      route.count++;
+      route.left = Math.min(route.left, left);
+      routes.set(node.parentId, route);
+    }
+    for (const node of nodes) {
+      const parent = fields.get(node.parentId);
+      if (!parent) continue;
+      const box = fields.get(node.id);
+      const x = parseFloat(parent.style.left) + parent.offsetWidth;
+      const y = parseFloat(parent.style.top) + parent.offsetHeight / 2;
+      const endX = parseFloat(box.style.left), endY = parseFloat(box.style.top) + box.offsetHeight / 2;
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      const family = routes.get(node.parentId);
+      const bend = family.left > x ? (x + family.left) / 2 : x + 24;
+      const route = family.count === 1 ? `L ${endX} ${endY}` : `H ${bend} V ${endY} H ${endX}`;
+      path.setAttribute("d", `M ${x} ${y} ${route}`);
+      if (node === pendingChild) {
+        path.setAttribute("pathLength", "1");
+        path.classList.add("new-link");
+      }
+      document.querySelector("#links").append(path);
     }
   }
 </script>
