@@ -22,7 +22,12 @@
   #actions p { margin: .6rem .3rem; font-size: .85rem; }
   .dark #hint { color: #dedfd7; }
   #hint { position: absolute; margin: 2rem; color: #595a50; pointer-events: none; }
-  textarea { position: absolute; width: 16em; max-width: 90vw; min-height: 2em; resize: none; overflow: hidden; background: transparent; color: inherit; border: 0; font: 20px/1.5 Georgia, serif; padding: 2px; }
+  .thought { position: absolute; }
+  textarea { display: block; width: 16em; max-width: 90vw; min-height: 2em; resize: none; overflow: hidden; background: transparent; color: inherit; border: 0; font: 20px/1.5 Georgia, serif; padding: 2px; }
+  .move { position: absolute; z-index: 1; bottom: 100%; left: 0; font-size: .8rem; padding: 1px 5px; opacity: 0; pointer-events: none; cursor: grab; touch-action: none; }
+  .thought:is(:hover, :focus-within) .move { opacity: 1; pointer-events: auto; }
+  .destination { outline: 2px dashed currentColor; }
+  #dragHint { position: fixed; z-index: 2; padding: .3rem .6rem; background: Canvas; color: CanvasText; border: 1px solid; pointer-events: none; }
   :focus-visible { outline: 2px solid #526348; }
 </style>
 <header>
@@ -39,6 +44,7 @@
   <p id="hint" hidden>Click anywhere to write a thought.</p>
   <div id="world"><svg id="links" aria-hidden="true"></svg></div>
 </main>
+<span id="dragHint" hidden></span>
 <script type="module">
   const paper = document.querySelector("#paper");
   const hint = document.querySelector("#hint");
@@ -50,6 +56,9 @@
   let selected;
   let offsetX = 0, offsetY = 0, zoom = 1;
   let press;
+  const fields = new Map();
+  const dragHint = document.querySelector("#dragHint");
+  let moving;
 
   function paintView() {
     world.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${zoom})`;
@@ -86,6 +95,7 @@
     if (!menu.contains(event.target)) menu.open = false;
   });
   document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && moving) endMove();
     if (event.key === "Escape" && menu.open) {
       menu.open = false;
       menu.querySelector("summary").focus();
@@ -111,12 +121,22 @@
   }
 
   function showNode(node) {
+    const box = document.createElement("div");
+    box.className = "thought";
+    box.dataset.id = node.id;
+    box.style.left = node.x + "px";
+    box.style.top = node.y + "px";
     const field = document.createElement("textarea");
     field.setAttribute("aria-label", "Thought");
-    field.style.left = node.x + "px";
-    field.style.top = node.y + "px";
     field.value = node.text;
-    world.append(field);
+    const handle = document.createElement("button");
+    handle.className = "move";
+    handle.textContent = "Move branch";
+    handle.title = "Drag onto a thought to attach, or onto paper to detach";
+    handle.addEventListener("pointerdown", event => beginMove(event, node));
+    box.append(field, handle);
+    world.append(box);
+    fields.set(node.id, box);
     field.addEventListener("focus", () => {
       selected = node;
       child.disabled = false;
@@ -150,12 +170,16 @@
     showNode(node).focus({preventScroll: true});
     changed();
   }
+  function childPosition(parent, excludeId) {
+    const siblings = session.nodes.filter(node => node.parentId === parent.id && node.id !== excludeId);
+    const x = parent.x + 48;
+    let y = parent.y + 72;
+    for (const sibling of siblings) y = Math.max(y, sibling.y + 72);
+    return {x, y};
+  }
   child.onclick = () => {
     if (!selected) return;
-    const siblings = session.nodes.filter(node => node.parentId === selected.id);
-    const x = selected.x + 48;
-    let y = selected.y + 72;
-    for (const sibling of siblings) y = Math.max(y, sibling.y + 72);
+    const {x, y} = childPosition(selected);
     if (x * zoom + offsetX + 80 > paper.clientWidth || y * zoom + offsetY + 48 > paper.clientHeight ||
         x * zoom + offsetX < 0 || y * zoom + offsetY < 0) {
       offsetX = paper.clientWidth / 3 - x * zoom;
@@ -164,6 +188,66 @@
     }
     startThought(x, y, selected);
   };
+
+  function beginMove(event, root) {
+    if (!event.isPrimary || event.button !== 0) return;
+    event.preventDefault();
+    const children = new Map();
+    for (const node of session.nodes) {
+      if (!children.has(node.parentId)) children.set(node.parentId, []);
+      children.get(node.parentId).push(node);
+    }
+    const branch = new Set([root]);
+    for (const node of branch) {
+      for (const child of children.get(node.id) ?? []) branch.add(child);
+    }
+    moving = {root, branch, id: event.pointerId, target: null, active: false,
+      startX: event.clientX, startY: event.clientY};
+    paper.setPointerCapture(event.pointerId);
+  }
+  function endMove() {
+    if (!moving) return;
+    const {id, target} = moving;
+    moving = null;
+    target?.classList.remove("destination");
+    dragHint.hidden = true;
+    if (paper.hasPointerCapture(id)) paper.releasePointerCapture(id);
+  }
+  function previewMove(event) {
+    const hit = document.elementFromPoint(event.clientX, event.clientY);
+    const target = hit?.closest(".thought");
+    moving.target?.classList.remove("destination");
+    moving.target = target;
+    target?.classList.add("destination");
+    const parent = target ? session.nodes.find(node => node.id === target.dataset.id) : null;
+    const allowed = paper.contains(hit) && !moving.branch.has(parent);
+    dragHint.textContent = allowed ? (parent ? "Attach to " + (parent.text || "thought") : "Drop as a separate tree") : "Cannot drop here";
+    dragHint.style.left = event.clientX + 12 + "px";
+    dragHint.style.top = event.clientY + 12 + "px";
+    dragHint.hidden = false;
+    return {parent, allowed};
+  }
+  function dropBranch(event) {
+    const {root, branch, active} = moving;
+    const {parent, allowed} = previewMove(event);
+    endMove();
+    if (!active || !allowed) return;
+    const point = localPoint(event);
+    const destination = parent ? childPosition(parent, root.id) :
+      {x: (point.x - offsetX) / zoom, y: (point.y - offsetY) / zoom};
+    const dx = destination.x - root.x, dy = destination.y - root.y;
+    root.parentId = parent?.id ?? null;
+    for (const node of branch) {
+      node.x += dx;
+      node.y += dy;
+      const box = fields.get(node.id);
+      box.style.left = node.x + "px";
+      box.style.top = node.y + "px";
+    }
+    redrawLinks();
+    fields.get(root.id).querySelector("textarea").focus({preventScroll: true});
+    changed();
+  }
   paper.addEventListener("pointerdown", event => {
     if (!session || event.target !== paper || !event.isPrimary || event.button !== 0) return;
     const {x, y} = localPoint(event);
@@ -171,6 +255,11 @@
     paper.setPointerCapture(event.pointerId);
   });
   paper.addEventListener("pointermove", event => {
+    if (moving?.id === event.pointerId) {
+      if (Math.hypot(event.clientX - moving.startX, event.clientY - moving.startY) >= 4) moving.active = true;
+      if (moving.active) previewMove(event);
+      return;
+    }
     if (!press || press.id !== event.pointerId) return;
     const {x, y} = localPoint(event);
     const dx = x - press.x, dy = y - press.y;
@@ -181,11 +270,18 @@
     paintView();
   });
   paper.addEventListener("pointerup", event => {
+    if (moving?.id === event.pointerId) {
+      dropBranch(event);
+      return;
+    }
     if (!press || press.id !== event.pointerId) return;
     if (!press.moved) startThought((press.x - offsetX) / zoom, (press.y - offsetY) / zoom);
     press = null;
   });
-  paper.addEventListener("lostpointercapture", () => { press = null; });
+  paper.addEventListener("lostpointercapture", event => {
+    if (moving?.id === event.pointerId) endMove();
+    press = null;
+  });
   paper.addEventListener("wheel", event => {
     event.preventDefault();
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? paper.clientHeight : 1;
@@ -247,12 +343,16 @@
       offsetY = 24 - session.nodes[0].y;
       paintView();
     }
+    redrawLinks();
+  } catch {
+    status.textContent = "Could not open this session. Reload to retry.";
+  }
+  function redrawLinks() {
+    document.querySelector("#links").replaceChildren();
     const byId = new Map(session.nodes.map(node => [node.id, node]));
     for (const node of session.nodes) {
       if (byId.has(node.parentId)) drawLink(byId.get(node.parentId), node);
     }
-  } catch {
-    status.textContent = "Could not open this session. Reload to retry.";
   }
 </script>
 </html>
