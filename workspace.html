@@ -29,6 +29,8 @@
   .move { position: absolute; z-index: 1; bottom: 100%; left: 0; font-size: .8rem; padding: 1px 5px; opacity: 0; pointer-events: none; cursor: grab; touch-action: none; }
   .thought:is(:hover, :focus-within) .move { opacity: 1; pointer-events: auto; }
   .move { white-space: nowrap; }
+  #links .old-link { opacity: .3; }
+  #links .pending-link { opacity: .65; stroke-dasharray: 4 3; }
   .destination { outline: 2px dashed currentColor; }
   #dragHint { position: fixed; z-index: 2; padding: .3rem .6rem; background: Canvas; color: CanvasText; border: 1px solid; pointer-events: none; }
   :focus-visible { outline: 2px solid #526348; }
@@ -328,41 +330,62 @@
   }
   function endMove() {
     if (!moving) return;
-    const {id, target, capture, reposition, active, branch} = moving;
+    const {id, target, capture, active, branch} = moving;
     moving = null;
-    target?.classList.remove("destination");
+    if (target) fields.get(target.id).classList.remove("destination");
     dragHint.hidden = true;
-    if (reposition && active) positionBranch(branch, 0, 0);
+    if (active) positionBranch(branch, 0, 0);
     if (capture.hasPointerCapture(id)) capture.releasePointerCapture(id);
   }
   function previewMove(event) {
-    const hit = document.elementFromPoint(event.clientX, event.clientY);
-    const target = hit?.closest(".thought");
-    moving.target?.classList.remove("destination");
+    const {clientX, clientY} = event;
+    const bounds = paper.getBoundingClientRect();
+    const inside = clientX >= bounds.left && clientX < bounds.right && clientY >= bounds.top && clientY < bounds.bottom;
+    let target = null, nearest = 32;
+    if (inside) {
+      for (const node of session.nodes) {
+        if (moving.branch.has(node) || node.id === moving.root.parentId) continue;
+        const r = fields.get(node.id).getBoundingClientRect();
+        const distance = Math.hypot(Math.max(r.left - clientX, 0, clientX - r.right),
+                                    Math.max(r.top - clientY, 0, clientY - r.bottom));
+        if (distance < nearest) {
+          nearest = distance;
+          target = node;
+        }
+      }
+    }
+    if (moving.target) fields.get(moving.target.id).classList.remove("destination");
     moving.target = target;
-    target?.classList.add("destination");
-    const parent = target ? session.nodes.find(node => node.id === target.dataset.id) : null;
-    const allowed = paper.contains(hit) && !moving.branch.has(parent);
-    dragHint.textContent = allowed ? (parent ? "Attach to " + (parent.text || "thought") : "Drop as a separate tree") : "Cannot drop here";
-    dragHint.style.left = event.clientX + 12 + "px";
-    dragHint.style.top = event.clientY + 12 + "px";
-    dragHint.hidden = false;
-    return {parent, allowed};
+    if (target) fields.get(target.id).classList.add("destination");
+    positionBranch(moving.branch, (clientX - moving.startX) / zoom, (clientY - moving.startY) / zoom);
+    const point = localPoint(event);
+    const worldX = (point.x - offsetX) / zoom, worldY = (point.y - offsetY) / zoom;
+    // A handle drop back on the original subtree or parent is a cancelled move.
+    const blocked = !moving.reposition && !target && session.nodes.some(node => {
+      if (!moving.branch.has(node) && node.id !== moving.root.parentId) return false;
+      const box = fields.get(node.id);
+      return worldX >= node.x && worldX <= node.x + box.offsetWidth &&
+             worldY >= node.y && worldY <= node.y + box.offsetHeight;
+    });
+    dragHint.hidden = !target && moving.reposition;
+    dragHint.textContent = target ? "Attach to " + (target.text || "thought") :
+      (inside && !blocked ? "Drop as a separate tree" : "Cannot drop here");
+    dragHint.style.left = clientX + 12 + "px";
+    dragHint.style.top = clientY + 12 + "px";
+    return inside && !blocked;
   }
   function dropBranch(event) {
     const {root, branch, active, reposition, startX, startY} = moving;
-    if (reposition) {
-      endMove();
-      if (active) {
-        root.autoPlaced = false;
-        positionBranch(branch, (event.clientX - startX) / zoom, (event.clientY - startY) / zoom, true);
-        changed();
-      }
+    const inside = active && previewMove(event);
+    const parent = moving.target;
+    endMove();
+    if (!inside) return;
+    if (reposition && !parent) {
+      root.autoPlaced = false;
+      positionBranch(branch, (event.clientX - startX) / zoom, (event.clientY - startY) / zoom, true);
+      changed();
       return;
     }
-    const {parent, allowed} = previewMove(event);
-    endMove();
-    if (!active || !allowed) return;
     const point = localPoint(event);
     const destination = parent ? {x: parent.x + fields.get(parent.id).offsetWidth + 72, y: parent.y} :
       {x: (point.x - offsetX) / zoom, y: (point.y - offsetY) / zoom};
@@ -394,10 +417,10 @@
   paper.addEventListener("pointermove", event => {
     if (moving?.id === event.pointerId) {
       if (Math.hypot(event.clientX - moving.startX, event.clientY - moving.startY) >= 4) moving.active = true;
-      if (moving.active && moving.reposition) {
+      if (moving.active) {
         event.preventDefault();
-        positionBranch(moving.branch, (event.clientX - moving.startX) / zoom, (event.clientY - moving.startY) / zoom);
-      } else if (moving.active) previewMove(event);
+        previewMove(event);
+      }
       return;
     }
     if (!press || press.id !== event.pointerId) return;
@@ -512,17 +535,32 @@
       route.left = Math.min(route.left, left);
       routes.set(node.parentId, route);
     }
-    for (const node of nodes) {
-      const parent = fields.get(node.parentId);
-      if (!parent) continue;
+    const candidate = moving?.active && moving.target;
+    if (candidate) {
+      const left = parseFloat(fields.get(moving.root.id).style.left);
+      const family = routes.get(candidate.id) ?? {count: 0, left};
+      family.count++;
+      family.left = Math.min(family.left, left);
+      routes.set(candidate.id, family);
+    }
+    function draw(node, parentId, style) {
+      const parent = fields.get(parentId);
+      if (!parent) return;
       const box = fields.get(node.id);
       const x = parseFloat(parent.style.left) + parent.offsetWidth;
       const y = parseFloat(parent.style.top) + parent.offsetHeight / 2;
       const endX = parseFloat(box.style.left), endY = parseFloat(box.style.top) + box.offsetHeight / 2;
       const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      const family = routes.get(node.parentId);
+      const family = routes.get(parentId);
       const bend = family.left > x ? (x + family.left) / 2 : x + 24;
-      const route = family.count === 1 ? `L ${endX} ${endY}` : `H ${bend} V ${endY} H ${endX}`;
+      const radius = Math.min(12, Math.abs(bend - x), Math.abs(endX - bend), Math.abs(endY - y) / 2);
+      let route = `L ${endX} ${endY}`;
+      if (family.count > 1 && radius > 0) {
+        const dy = Math.sign(endY - y) * radius;
+        const dx = Math.sign(endX - bend) * radius;
+        route = `H ${bend - radius} Q ${bend} ${y} ${bend} ${y + dy} V ${endY - dy} Q ${bend} ${endY} ${bend + dx} ${endY} H ${endX}`;
+      }
+      if (style) path.classList.add(style);
       path.setAttribute("d", `M ${x} ${y} ${route}`);
       if (node === pendingChild) {
         path.setAttribute("pathLength", "1");
@@ -530,6 +568,8 @@
       }
       document.querySelector("#links").append(path);
     }
+    for (const node of nodes) draw(node, node.parentId, moving?.active && node === moving.root ? "old-link" : "");
+    if (candidate) draw(moving.root, candidate.id, "pending-link");
   }
 </script>
 </html>
