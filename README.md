@@ -24,7 +24,7 @@ To start a separate session with an existing title, run `python radiant.py "Chec
 
 - Click empty paper to start a thought. Click existing text to edit it.
 - Drag empty paper or scroll to pan. Hold Ctrl or Command while scrolling to zoom around the pointer. **Actions** also offers zoom controls and **Reset view**.
-- Click a written thought and press **Tab**. A line draws toward an open spot with the cursor ready to type. Click away before writing to discard the preview. **Actions → Add child thought** and Alt+Enter also start a branch.
+- While editing a written thought, press **Tab** to add a child or **Shift+Tab** to add a sibling. On a root thought, **Shift+Tab** adds a child. The cursor moves into the new thought, so you can type and press **Shift+Tab** again to keep adding siblings. Click away before writing to discard the preview. **Actions → Add child thought** and Alt+Enter also add a child.
 - Drag a thought to move its whole branch. The original connector fades. Near another eligible parent, a lighter dashed connector previews the attachment. Release there to switch parents, release on empty paper to keep the current parent, or press Escape to cancel. Click to edit, or Shift-drag to select text.
 - A single child connects directly to the middle of its parent's right edge. Additional children share rounded elbow connectors and appear in creation order from top to bottom. Automatic placement centers siblings around the parent and respects manually positioned thoughts.
 - Click or hover over a thought to reveal **Move branch**. Drag that label onto another thought to attach the branch, or onto empty paper to make it a separate tree. All descendants move with it. Press Escape during a drag to cancel.

@@ -125,11 +125,14 @@
       event.preventDefault();
       save.click();
     }
-    const branchKey = event.key === "Tab" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
+    const branchKey = event.key === "Tab" && !event.altKey && !event.ctrlKey && !event.metaKey;
     if ((branchKey || (event.altKey && event.key === "Enter")) &&
         event.target.tagName === "TEXTAREA" && selected?.text.trim() && !event.isComposing) {
       event.preventDefault();
-      child.click();
+      const parent = branchKey && event.shiftKey && selected.parentId != null
+        ? session.nodes.find(node => node.id === selected.parentId)
+        : selected;
+      if (parent) startThought(parent.x, parent.y, parent);
     }
   });
   let session;
