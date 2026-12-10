@@ -6,22 +6,44 @@
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; color: #292923; background: #faf8ef; font: 16px "Segoe UI", sans-serif; }
-  header { display: flex; gap: 1rem; align-items: center; padding: .75rem 1rem; border-bottom: 1px solid #d6d3c6; }
-  h1 { margin: 0 auto 0 0; font: 600 1.1rem Georgia, serif; overflow-wrap: anywhere; }
   button { font: inherit; padding: .3rem .8rem; color: inherit; background: transparent; border: 1px solid #89897c; border-radius: 4px; }
   body { height: 100dvh; display: flex; flex-direction: column; }
   body.dark { background: #242621; color: #faf8ef; }
   button { cursor: pointer; }
+  #colours { position: fixed; z-index: 3; top: .85rem; left: 50%; transform: translateX(-50%);
+    display: flex; padding: .22rem; border-radius: 2rem; }
+  #colours, .picker { color: #252824; background: rgba(247,249,246,.84);
+    border: 1px solid rgba(255,255,255,.86); box-shadow: 0 4px 16px #19201624, inset 0 1px 1px #fff9;
+    backdrop-filter: blur(18px); }
+  #colours details { position: relative; }
+  #colours details + details { border-left: 1px solid #282e2429; }
+  #colours summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: .55rem;
+    padding: .45rem .8rem; font: 1rem Georgia, serif; white-space: nowrap; border-radius: 2rem; }
+  #colours summary::-webkit-details-marker { display: none; }
+  #colours summary::after { content: ""; width: .4rem; height: .4rem; border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); }
+  #colours details[open] summary::after { transform: translateY(2px) rotate(225deg); }
+  .swatch { width: 1.2rem; height: 1.2rem; border-radius: 50%; border: 1px solid #0002; }
+  .picker { position: absolute; top: calc(100% + .7rem); left: 0; width: min(13rem, 82vw);
+    border-radius: 1rem; padding: .72rem; }
+  #colours details:last-child .picker { left: auto; right: 0; }
+  .shade { width: 100%; height: 7rem; display: block; position: relative; overflow: hidden;
+    border: 0; border-radius: .5rem; touch-action: none; cursor: crosshair;
+    background: linear-gradient(to top, black, transparent), linear-gradient(to right, white, transparent), var(--hue); }
+  .shade span { position: absolute; width: .9rem; height: .9rem; border: 2px solid white;
+    box-shadow: 0 0 0 1px #333; border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+  .hue { width: 100%; display: block; margin: .85rem 0 .15rem; height: .7rem; border-radius: 1rem;
+    appearance: none; cursor: pointer; background: linear-gradient(to right,red,yellow,lime,cyan,blue,magenta,red); }
+  .hue::-webkit-slider-thumb { appearance: none; width: 1rem; height: 1rem; border-radius: 50%;
+    background: var(--hue); border: 2px solid white; box-shadow: 0 0 0 1px #3336; }
+  #colours[hidden] { display: none; }
   #paper { position: relative; flex: 1; overflow: clip; touch-action: none; cursor: crosshair; }
   #world { position: absolute; transform-origin: 0 0; }
   #links { position: absolute; width: 1px; height: 1px; overflow: visible; pointer-events: none; stroke: currentColor; fill: none; opacity: .5; }
-  details { position: relative; }
-  summary { cursor: pointer; }
-  #actions { position: absolute; z-index: 1; right: 0; top: 100%; width: 13rem; padding: .6rem; background: Canvas; color: CanvasText; border: 1px solid; }
-  #actions button { display: block; width: 100%; text-align: left; margin: .2rem 0; }
-  #actions p { margin: .6rem .3rem; font-size: .85rem; }
-  .dark #hint { color: #dedfd7; }
-  #hint { position: absolute; margin: 2rem; color: #595a50; pointer-events: none; }
+  #projectName { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 90%; margin: 0; text-align: center; font: 400 clamp(1.75rem, 5vw, 4rem)/1.2 Georgia, serif;
+    opacity: .25; overflow-wrap: anywhere; pointer-events: none; user-select: none; }
+  #status:not(:empty) { position: fixed; bottom: 1rem; left: 1rem; background: Canvas; color: CanvasText; padding: .5rem; }
   .thought { position: absolute; }
   .text-size, textarea { font: 20px/1.5 Georgia, serif; padding: 2px; border: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .text-size { display: block; visibility: hidden; width: max-content; min-width: 1ch; max-width: min(16em, 90vw); }
@@ -42,29 +64,28 @@
     @keyframes draw-link { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
   }
 </style>
-<header>
-  <h1 id="title">Radiant</h1><span id="status" role="status"></span>
-  <details id="menu"><summary>Actions</summary><div id="actions">
-    <button id="child" disabled>Add child thought (Tab)</button>
-    <button id="zoomIn">Zoom in</button><button id="zoomOut">Zoom out</button>
-    <button id="reset">Reset view</button><button id="theme">Use dark paper</button>
-    <p>Drag empty paper to pan. Scroll to pan, or hold Ctrl or ⌘ while scrolling to zoom.</p>
-  </div></details>
-  <button id="save" disabled>Save</button>
-</header>
+<div id="colours" role="group" aria-label="Workspace colours" hidden>
+  <details name="workspace-colours" data-colour="paper"><summary>Paper colour <span class="swatch"></span></summary></details>
+  <details name="workspace-colours" data-colour="text"><summary>Text colour <span class="swatch"></span></summary></details>
+</div>
+<template id="picker">
+  <div class="picker">
+    <button class="shade" type="button" aria-label="Saturation and brightness"
+      title="Drag to select a shade. Arrow keys adjust saturation and brightness."><span></span></button>
+    <input class="hue" type="range" min="0" max="360" aria-label="Hue">
+  </div>
+</template>
 <main id="paper" aria-label="Thought workspace" tabindex="0">
-  <p id="hint" hidden>Click anywhere to write a thought.</p>
+  <p id="projectName" hidden></p>
   <div id="world"><svg id="links" aria-hidden="true"></svg></div>
 </main>
+<span id="status" role="alert"></span>
 <span id="dragHint" hidden></span>
 <script type="module">
   const paper = document.querySelector("#paper");
-  const hint = document.querySelector("#hint");
+  const projectName = document.querySelector("#projectName");
   const status = document.querySelector("#status");
-  const save = document.querySelector("#save");
   const world = document.querySelector("#world");
-  const menu = document.querySelector("#menu");
-  const child = document.querySelector("#child");
   let selected;
   let offsetX = 0, offsetY = 0, zoom = 1;
   let press;
@@ -87,43 +108,11 @@
     zoom = next;
     paintView();
   }
-  function centerZoom(factor) {
-    zoomAt(factor, paper.clientWidth / 2, paper.clientHeight / 2);
-  }
-  document.querySelector("#zoomIn").onclick = () => centerZoom(1.25);
-  document.querySelector("#zoomOut").onclick = () => centerZoom(.8);
-  document.querySelector("#reset").onclick = () => {
-    offsetX = offsetY = 0;
-    zoom = 1;
-    paintView();
-  };
-  const themeButton = document.querySelector("#theme");
-  function paintTheme() {
-    const dark = session.theme === "dark";
-    document.body.classList.toggle("dark", dark);
-    themeButton.textContent = dark ? "Use light paper" : "Use dark paper";
-  }
-  themeButton.onclick = () => {
-    if (!session) return;
-    session.theme = session.theme === "dark" ? "light" : "dark";
-    paintTheme();
-    changed();
-  };
-  menu.addEventListener("click", event => {
-    if (event.target.tagName === "BUTTON") menu.open = false;
-  });
-  document.addEventListener("pointerdown", event => {
-    if (!menu.contains(event.target)) menu.open = false;
-  });
   document.addEventListener("keydown", event => {
     if (event.key === "Escape" && moving) endMove();
-    if (event.key === "Escape" && menu.open) {
-      menu.open = false;
-      menu.querySelector("summary").focus();
-    }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
       event.preventDefault();
-      save.click();
+      saveSession();
     }
     const branchKey = event.key === "Tab" && !event.altKey && !event.ctrlKey && !event.metaKey;
     if ((branchKey || (event.altKey && event.key === "Enter")) &&
@@ -142,8 +131,75 @@
 
   function changed() {
     changes++;
-    status.textContent = "Unsaved";
-    save.disabled = saving;
+  }
+
+  function setupColours() {
+    const toolbar = document.querySelector("#colours");
+    // HSV equivalents of the original light and dark paper themes.
+    session.colours ??= session.theme === "dark"
+      ? {paper: [84, 13.158, 14.902], text: [49.091, 4.4, 98.039]}
+      : {paper: [49.091, 4.4, 98.039], text: [60, 14.634, 16.078]};
+    for (const details of toolbar.querySelectorAll("details")) {
+      const key = details.dataset.colour;
+      details.append(document.querySelector("#picker").content.cloneNode(true));
+      const hue = details.querySelector(".hue");
+      const shade = details.querySelector(".shade");
+      const marker = shade.firstElementChild;
+      const swatch = details.querySelector(".swatch");
+      const colour = session.colours[key];
+      function paint() {
+        const [h, s, v] = colour;
+        const light = v * (1 - s / 200);
+        const saturation = light <= 0 || light >= 100 ? 0 : (v - light) / Math.min(light, 100 - light) * 100;
+        const css = `hsl(${h} ${saturation}% ${light}%)`;
+        document.body.style[key === "paper" ? "backgroundColor" : "color"] = css;
+        swatch.style.backgroundColor = css;
+        details.style.setProperty("--hue", `hsl(${h} 100% 50%)`);
+        hue.value = h;
+        marker.style.left = s + "%";
+        marker.style.top = (100 - v) + "%";
+        shade.setAttribute("aria-description", `Saturation ${Math.round(s)}%, brightness ${Math.round(v)}%. Use the arrow keys to adjust.`);
+      }
+      function update(h, s, v) {
+        colour[0] = h;
+        colour[1] = Math.max(0, Math.min(100, s));
+        colour[2] = Math.max(0, Math.min(100, v));
+        paint();
+        changed();
+      }
+      function pick(event) {
+        const rect = shade.getBoundingClientRect();
+        update(colour[0], (event.clientX - rect.left) / rect.width * 100,
+          (rect.bottom - event.clientY) / rect.height * 100);
+      }
+      shade.onpointerdown = event => {
+        if (!event.isPrimary || event.button !== 0) return;
+        shade.setPointerCapture(event.pointerId);
+        pick(event);
+      };
+      shade.onpointermove = event => {
+        if (shade.hasPointerCapture(event.pointerId)) pick(event);
+      };
+      shade.onkeydown = event => {
+        const step = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1]}[event.key];
+        if (!step) return;
+        event.preventDefault();
+        update(colour[0], colour[1] + step[0], colour[2] + step[1]);
+      };
+      hue.oninput = () => update(Number(hue.value), colour[1], colour[2]);
+      paint();
+    }
+    document.addEventListener("pointerdown", event => {
+      if (!toolbar.contains(event.target)) toolbar.querySelector("details[open]")?.removeAttribute("open");
+    });
+    toolbar.addEventListener("keydown", event => {
+      const open = toolbar.querySelector("details[open]");
+      if (event.key === "Escape" && open) {
+        open.open = false;
+        open.querySelector("summary").focus();
+      }
+    });
+    toolbar.hidden = false;
   }
 
   function showNode(node, draft = false) {
@@ -174,8 +230,6 @@
       if (nextField) nextField.focus({preventScroll: true});
       else {
         selected = null;
-        child.disabled = true;
-        hint.hidden = session.nodes.length > 0;
         paper.focus();
       }
       changed();
@@ -197,7 +251,6 @@
     if (!draft) fields.set(node.id, box);
     field.addEventListener("focus", () => {
       selected = draft ? null : node;
-      child.disabled = draft;
     });
     field.addEventListener("blur", () => {
       if (draft) {
@@ -208,10 +261,10 @@
           redrawLinks();
         }
         box.remove();
-        hint.hidden = session.nodes.length > 0;
       }
     });
     field.addEventListener("input", () => {
+      if (field.value.length) projectName.hidden = true;
       node.text = field.value;
       measure.textContent = field.value + "\u200b";
       if (draft) {
@@ -221,7 +274,6 @@
         fields.set(node.id, box);
         session.nodes.push(node);
         selected = node;
-        child.disabled = false;
         pendingChild = null;
       } else if (!node.text.trim() && !session.nodes.some(item => item.parentId === node.id)) {
         session.nodes = session.nodes.filter(item => item !== node);
@@ -229,12 +281,10 @@
         draft = true;
         box.classList.add("draft");
         selected = null;
-        child.disabled = true;
       }
       layoutFamily();
       changed();
     });
-    hint.hidden = true;
     return field;
   }
 
@@ -334,10 +384,6 @@
       paintView();
     }
   }
-  child.onclick = () => {
-    if (selected) startThought(selected.x, selected.y, selected);
-  };
-
   function beginMove(event, root, reposition = false) {
     if (!event.isPrimary || event.button !== 0) return;
     if (!reposition) event.preventDefault();
@@ -483,39 +529,32 @@
       paintView();
     }
   }, {passive: false});
-  paper.addEventListener("contextmenu", event => {
-    if (!session || event.target.tagName === "TEXTAREA") return;
-    event.preventDefault();
-    menu.open = true;
-    menu.querySelector("summary").focus();
-  });
   paper.addEventListener("keydown", event => {
     if (session && event.target === paper && event.key === "Enter") {
       event.preventDefault();
       startThought((24 - offsetX) / zoom, (24 - offsetY) / zoom);
     }
   });
-  save.addEventListener("click", async () => {
+  async function saveSession() {
+    if (!session || saving || changes === savedChanges) return;
     saving = true;
-    save.disabled = true;
     const submitted = changes;
     try {
       const result = await fetch("/session", {
         method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({revision: session.revision, nodes: session.nodes, theme: session.theme})
+        body: JSON.stringify({revision: session.revision, nodes: session.nodes, theme: session.theme, colours: session.colours})
       });
       if (result.status === 409) throw new Error("Save conflict. Copy your edits before reloading.");
       if (!result.ok) throw new Error("Save failed. Try again.");
       session.revision = (await result.json()).revision;
       savedChanges = submitted;
-      status.textContent = changes === submitted ? "Saved" : "Unsaved";
+      status.textContent = "";
     } catch (error) {
       status.textContent = error.message;
     } finally {
       saving = false;
-      save.disabled = savedChanges === changes;
     }
-  });
+  }
   window.addEventListener("beforeunload", event => {
     if (changes !== savedChanges) event.preventDefault();
   });
@@ -523,8 +562,8 @@
     const response = await fetch("/session");
     if (!response.ok) throw new Error();
     session = await response.json();
-    paintTheme();
-    document.querySelector("#title").textContent = session.title;
+    document.body.classList.toggle("dark", session.theme === "dark");
+    setupColours();
     document.title = session.title + " · Radiant";
     // Old sessions can contain blank clicks. Keep ancestors of written thoughts.
     const nodesById = new Map(session.nodes.map(node => [node.id, node]));
@@ -537,7 +576,8 @@
       }
     }
     session.nodes = session.nodes.filter(node => keep.has(node.id));
-    hint.hidden = session.nodes.length > 0;
+    projectName.textContent = session.projectName;
+    projectName.hidden = session.nodes.length > 0;
     session.nodes.forEach(node => showNode(node));
     if (session.nodes.length && !session.nodes.some(node =>
       node.x >= 0 && node.y >= 0 && node.x < paper.clientWidth && node.y < paper.clientHeight)) {

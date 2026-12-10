@@ -45,7 +45,8 @@ class Workspace(BaseHTTPRequestHandler):
         elif self.path == "/":
             self.reply(PAGE.read_bytes(), "text/html; charset=utf-8")
         elif self.path == "/session":
-            self.reply(json.dumps(self.server.session).encode(), "application/json")
+            payload = {**self.server.session, "projectName": self.server.project_name}
+            self.reply(json.dumps(payload).encode(), "application/json")
         else:
             self.send_error(404)
 
@@ -87,6 +88,15 @@ class Workspace(BaseHTTPRequestHandler):
             theme = edit.get("theme", self.server.session["theme"])
             if theme not in ("light", "dark"):
                 raise ValueError()
+            colours = edit.get("colours", self.server.session.get("colours"))
+            if colours is not None:
+                if not isinstance(colours, dict) or set(colours) != {"paper", "text"}:
+                    raise ValueError()
+                for hsv in colours.values():
+                    if (not isinstance(hsv, list) or len(hsv) != 3
+                            or not all(type(value) in (int, float) and 0 <= value <= limit
+                                       for value, limit in zip(hsv, (360, 100, 100)))):
+                        raise ValueError()
         except (ValueError, TypeError, KeyError, OverflowError):
             self.send_error(400)
             return
@@ -98,6 +108,8 @@ class Workspace(BaseHTTPRequestHandler):
             with tempfile.TemporaryDirectory(dir=path.parent) as work:
                 draft = Path(work) / "session.json"
                 updated = {**session, "nodes": nodes, "theme": theme, "revision": str(uuid4())}
+                if colours is not None:
+                    updated["colours"] = colours
                 draft.write_text(json.dumps(updated, ensure_ascii=False, indent=2), encoding="utf-8")
                 with save_lock(path):
                     current = read_session(path, session["title"])
@@ -147,6 +159,7 @@ def select_session(directory, title, create_new, session_id):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("title", help="Title to create or reopen")
+    parser.add_argument("--project-name", default="", help="Project or folder name supplied by the coding agent")
     parser.add_argument("--data-dir", type=Path, default=Path.home() / ".radiant" / "sessions")
     choice = parser.add_mutually_exclusive_group()
     choice.add_argument("--new", action="store_true", help="Create a separate session with this title")
@@ -163,6 +176,7 @@ if __name__ == "__main__":
     with HTTPServer(("127.0.0.1", 0), Workspace) as server:
         server.address = f"127.0.0.1:{server.server_port}"
         server.path = path
+        server.project_name = args.project_name.strip() or Path.cwd().name or title
         server.session = read_session(path, title)
         print(f"Open http://{server.address}/ in your coding agent.\nSession file: {path}", flush=True)
         try:

@@ -73,6 +73,16 @@ class SessionTests(unittest.TestCase):
             data = self.request(reopened)
             self.assertEqual((data["theme"], data["nodes"][0]["text"]), (theme, preview))
 
+    def test_custom_colours_survive_reopening_and_older_clients(self):
+        colours = {"paper": [90, 12.5, 95], "text": [0, 0, 0]}
+        _, host = self.launch()
+        self.request(host, {"nodes": [], "revision": None, "colours": colours})
+        _, reopened = self.launch()
+        session = self.request(reopened)
+        self.assertEqual(session["colours"], colours)
+        self.request(reopened, {"nodes": [], "revision": session["revision"]})
+        self.assertEqual(self.request(reopened)["colours"], colours)
+
     def test_interrupted_save_preserves_file_and_allows_retry(self):
         _, host = self.launch()
         self.request(host, {"nodes": [], "revision": None, "theme": "dark"})
