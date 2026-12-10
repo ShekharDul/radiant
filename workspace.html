@@ -157,18 +157,27 @@
     field.setAttribute("aria-label", "Thought");
     field.value = node.text;
     field.addEventListener("keydown", event => {
-      if (event.key !== "Backspace" || field.value !== "" || draft || node.parentId == null ||
+      if (event.key !== "Backspace" || field.value !== "" || draft ||
           event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
       if (moving) endMove();
-      for (const childNode of session.nodes) {
-        if (childNode.parentId === node.id) childNode.parentId = node.parentId;
+      const children = session.nodes.filter(item => item.parentId === node.id);
+      for (const childNode of children) {
+        childNode.parentId = node.parentId;
+        if (node.parentId == null) delete childNode.autoPlaced;
       }
       session.nodes = session.nodes.filter(item => item !== node);
       fields.delete(node.id);
       box.remove();
       layoutFamily();
-      fields.get(node.parentId).querySelector("textarea").focus({preventScroll: true});
+      const nextField = fields.get(node.parentId ?? children[0]?.id)?.querySelector("textarea");
+      if (nextField) nextField.focus({preventScroll: true});
+      else {
+        selected = null;
+        child.disabled = true;
+        hint.hidden = session.nodes.length > 0;
+        paper.focus();
+      }
       changed();
     });
     field.addEventListener("pointerdown", event => {
